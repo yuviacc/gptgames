@@ -233,7 +233,7 @@ header{position:sticky;top:0;z-index:200;background:rgba(8,12,8,0.88);backdrop-f
 <div class="view active" id="homeView">
   <section class="hero">
     <div class="hero-grid"></div>
-    <div class="hero-eyebrow">// POWERED BY CLAUDE AI</div>
+    <div class="hero-eyebrow">// POWERED BY GEMINI AI</div>
     <h1 class="hero-title">GAME<em>GPT</em></h1>
     <p class="hero-sub">Your AI gaming companion — walkthroughs, boss tips, cheat codes, Easter eggs &amp; more. For every game.</p>
     <button class="hero-cta" onclick="goChat()">▶ START CHATTING</button>
@@ -328,10 +328,8 @@ header{position:sticky;top:0;z-index:200;background:rgba(8,12,8,0.88);backdrop-f
 </div>
 
 <script>
-// ── API KEY CONFIG ──────────────────────────────────────────
-// Paste your Anthropic API key below:
-// API key is kept secret on Vercel — no key needed here
-// ─────────────────────────────────────────────────────────────
+// ── NO API KEY HERE — it lives in Vercel env as GEMINI_API_KEY ──
+// Frontend calls /api/chat (our serverless function) instead of Gemini directly
 
 const GAMES=[
   {n:"Minecraft",e:"⛏️",g:"Sandbox",new:true},{n:"Elden Ring",e:"⚔️",g:"Action RPG",new:true},
@@ -438,16 +436,8 @@ function ta(ts){const d=(Date.now()-ts)/1000;if(d<60)return'just now';if(d<3600)
   GAMES.slice(0,15).map(g=>`<div class="gpill" data-g="${g.n}" onclick="setGame('${esc(g.n)}','${g.e}')"><span>${g.e}</span>${g.n}</div>`).join('');
 })();
 function setGame(n,e){
-  if(game===n){
-    // clicking active game = unselect
-    game=null;
-    document.querySelectorAll('.gpill').forEach(p=>p.classList.remove('on'));
-    document.getElementById('agl').textContent='None';
-  } else {
-    game=n;
-    document.querySelectorAll('.gpill').forEach(p=>p.classList.toggle('on',p.dataset.g===n));
-    document.getElementById('agl').textContent=e+' '+n;
-  }
+  if(game===n){game=null;document.querySelectorAll('.gpill').forEach(p=>p.classList.remove('on'));document.getElementById('agl').textContent='None';}
+  else{game=n;document.querySelectorAll('.gpill').forEach(p=>p.classList.toggle('on',p.dataset.g===n));document.getElementById('agl').textContent=e+' '+n;}
 }
 
 // SIDEBAR
@@ -501,6 +491,7 @@ function addMsg(role,html){
 function addTyping(){hideWlc();const m=document.getElementById('msgs');const r=document.createElement('div');r.id='tr';r.className='mrow';r.innerHTML='<div class="mav bot">🎮</div><div class="mbody"><div class="mname bot">GameGPT</div><div class="tdots"><span></span><span></span><span></span></div></div>';m.appendChild(r);m.scrollTop=m.scrollHeight}
 function rmTyping(){document.getElementById('tr')?.remove()}
 
+// ── SECURE send() — calls /api/chat, NOT Gemini directly ──────────
 async function send(){
   if(loading)return;
   const inp=document.getElementById('ci'),t=inp.value.trim();if(!t)return;
@@ -508,33 +499,24 @@ async function send(){
   addMsg('user',`<p>${eh(t)}</p>`);
   msgs.push({role:'user',content:t});
   addTyping();
-  const gc=game||'any game the user mentions';
-  const sys=`You are GameGPT, an expert AI gaming companion. You ONLY answer questions about video games — walkthroughs, tips, tricks, cheat codes, Easter eggs, boss strategies, character builds, secrets, guides.
-Personality: enthusiastic, knowledgeable, like a pro-gamer friend.
-Format: use **bold** for key terms, use - bullets for lists, use ## for headers when needed. Keep responses helpful and concise.
-If the question is not about games, say: "I only know gaming! Ask me about tips, cheats, walkthroughs or builds 🎮"
-Current game context: ${gc}. If the user doesn't specify a game, assume ${gc}.`;
   try{
-    const GEMINI_KEY = 'AQ.Ab8RN6IRUR9A1lvjpTfGI8z6oS7_4bFjCzMOq9_Xl4misAYodQ';
-    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+GEMINI_KEY,{
+    const r=await fetch('/api/chat',{
       method:'POST',
-      headers:{'Content-Type':'application/json','x-goog-api-key':GEMINI_KEY},
+      headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        system_instruction:{parts:[{text:sys}]},
-        contents:msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),
-        generationConfig:{maxOutputTokens:1000,temperature:0.7}
+        messages:msgs,
+        gameContext:game||'any game the user mentions'
       })
     });
     const d=await r.json();
     if(!r.ok){
-      rmTyping();addMsg('bot','<p>⚠️ API Error: '+(d.error?.message||JSON.stringify(d))+'</p>');msgs.pop();
+      rmTyping();addMsg('bot','<p>⚠️ Error: '+(d.error||'Something went wrong')+'</p>');msgs.pop();
     } else {
-      const rep=d.candidates?.[0]?.content?.parts?.[0]?.text||"Couldn't get a response!";
-      msgs.push({role:'assistant',content:rep});
-      rmTyping();addMsg('bot',md(rep));
-      saveH(game||'General',t,rep);
+      msgs.push({role:'assistant',content:d.reply});
+      rmTyping();addMsg('bot',md(d.reply));
+      saveH(game||'General',t,d.reply);
     }
-  }catch(e){rmTyping();addMsg('bot','<p>⚠️ Error: '+e.message+'</p>');msgs.pop()}
+  }catch(e){rmTyping();addMsg('bot','<p>⚠️ Network error: '+e.message+'</p>');msgs.pop()}
   loading=false;document.getElementById('sbtn').disabled=false;document.getElementById('ci').focus();
 }
 
